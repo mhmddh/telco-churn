@@ -6,6 +6,10 @@ mlflow.db
 mlflow.db-*
 mlartifacts/
 mlruns/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
 
 # Generated reports (keep directory placeholders)
 /reports/**

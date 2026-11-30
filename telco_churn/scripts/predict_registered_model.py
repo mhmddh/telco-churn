@@ -23,10 +23,13 @@ def predict_batch(model_uri, customers):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--model-uri", default="models:/telco-churn@candidate",
+        "--model-uri",
+        default="models:/telco-churn@candidate",
         help="Registered MLflow model URI to load",
     )
-    parser.add_argument("--input", required=True, type=Path, help="CSV containing the six input columns")
+    parser.add_argument(
+        "--input", required=True, type=Path, help="CSV containing the six input columns"
+    )
     parser.add_argument("--output", required=True, type=Path, help="Destination predictions CSV")
     args = parser.parse_args()
     customers = pd.read_csv(args.input)

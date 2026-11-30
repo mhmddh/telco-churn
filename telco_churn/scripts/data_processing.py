@@ -32,17 +32,17 @@ def main():
 
     # 3. Allocate 60% to training, then split the remaining 40% equally.
     # Stratification preserves class proportions; the seed fixes the allocation.
-    train, remaining = train_test_split(
-        df, test_size=0.4, stratify=df["Churn"], random_state=SEED
-    )
+    train, remaining = train_test_split(df, test_size=0.4, stratify=df["Churn"], random_state=SEED)
     valid, test = train_test_split(
         remaining, test_size=0.5, stratify=remaining["Churn"], random_state=SEED
     )
     # 4. Check that no customer appears in more than one split.
     splits = {"train": train, "validation": valid, "test": test}
     ids = {name: set(frame["customerID"]) for name, frame in splits.items()}
-    if any(ids[a] & ids[b] for a, b in [("train", "validation"),
-                                      ("train", "test"), ("validation", "test")]):
+    if any(
+        ids[a] & ids[b]
+        for a, b in [("train", "validation"), ("train", "test"), ("validation", "test")]
+    ):
         raise ValueError("Customer allocations overlap.")
 
     # 5. Prepare inputs and labels: churn (Yes) is the positive class, encoded as 1.
@@ -74,9 +74,9 @@ def main():
     report_dir = PROJECT_ROOT / "reports"
     report_dir.mkdir(exist_ok=True)
     # Record the fixed customer allocation required by part 1.
-    pd.concat([
-        frame[["customerID"]].assign(split=name) for name, frame in splits.items()
-    ]).to_csv(report_dir / "customer_splits.csv", index=False)
+    pd.concat([frame[["customerID"]].assign(split=name) for name, frame in splits.items()]).to_csv(
+        report_dir / "customer_splits.csv", index=False
+    )
     predictions.to_csv(report_dir / "first_model_validation_predictions.csv", index=False)
     # 9. Record metrics and their interpretation in a machine-readable JSON report.
     report = {

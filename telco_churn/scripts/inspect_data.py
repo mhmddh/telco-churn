@@ -1,11 +1,10 @@
-from pathlib import Path
-from importlib.metadata import version
 import hashlib
+from importlib.metadata import version
 import json
+from pathlib import Path
 import sys
 
 import pandas as pd
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 source = PROJECT_ROOT / "data" / "raw" / "telco.csv"
@@ -14,24 +13,16 @@ df = pd.read_csv(source)
 
 # Inspect the target.
 target_counts = df["Churn"].value_counts(dropna=False)
-target_proportions = df["Churn"].value_counts(
-    normalize=True, dropna=False
-)
+target_proportions = df["Churn"].value_counts(normalize=True, dropna=False)
 
 # Count repeated IDs after their first occurrence.
 duplicate_ids = int(df["customerID"].duplicated().sum())
 
 # Pandas missing values and blank strings are separate checks.
-missing_counts = {
-    column: int(df[column].isna().sum())
-    for column in df.columns
-}
+missing_counts = {column: int(df[column].isna().sum()) for column in df.columns}
 
 blank_counts = {
-    column: int(
-        df[column].astype("string").str.strip().eq("").sum()
-    )
-    for column in df.columns
+    column: int(df[column].astype("string").str.strip().eq("").sum()) for column in df.columns
 }
 
 # Identify the original file without modifying it.
@@ -51,13 +42,9 @@ report = {
         "columns": int(df.shape[1]),
     },
     "column_types": df.dtypes.astype(str).to_dict(),
-    "target_counts": {
-        str(label): int(count)
-        for label, count in target_counts.items()
-    },
+    "target_counts": {str(label): int(count) for label, count in target_counts.items()},
     "target_proportions": {
-        str(label): float(proportion)
-        for label, proportion in target_proportions.items()
+        str(label): float(proportion) for label, proportion in target_proportions.items()
     },
     "duplicate_customer_ids": duplicate_ids,
     "missing_values": missing_counts,

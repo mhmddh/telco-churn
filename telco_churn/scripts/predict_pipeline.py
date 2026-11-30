@@ -21,7 +21,9 @@ def predict_batch(artifact, customers):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact", type=Path, required=True)
-    parser.add_argument("--input", type=Path, required=True, help="CSV with the six feature columns")
+    parser.add_argument(
+        "--input", type=Path, required=True, help="CSV with the six feature columns"
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     predictions = predict_batch(args.artifact, pd.read_csv(args.input))

@@ -13,7 +13,7 @@ authors = [
 readme = "README.md"
 classifiers = [
     "Programming Language :: Python :: 3",
-    
+
 ]
 dependencies = [
     "mlflow>=3,<4",
@@ -29,7 +29,7 @@ requires-python = "~=3.12.0"
 [tool.ruff]
 line-length = 99
 src = ["telco_churn"]
-include = ["pyproject.toml", "telco_churn/**/*.py"]
+include = ["pyproject.toml", "telco_churn/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
 extend-select = ["I"]  # Add import sorting
@@ -38,3 +38,12 @@ extend-select = ["I"]  # Add import sorting
 known-first-party = ["telco_churn"]
 force-sort-within-sections = true
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]

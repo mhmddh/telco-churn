@@ -37,16 +37,27 @@ def save_and_verify(selected, comparison, examples):
     examples[FEATURES].to_csv(batch_path, index=False)
     positive_column = list(selected.classes_).index(1)
     original_scores = selected.predict_proba(examples)[:, positive_column]
-    original = pd.DataFrame({
-        "score": original_scores, "predicted": (original_scores >= 0.5).astype(int)
-    })
+    original = pd.DataFrame(
+        {"score": original_scores, "predicted": (original_scores >= 0.5).astype(int)}
+    )
     original.to_csv(destination / "original_predictions.csv", index=False)
     loaded_path = destination / "reloaded_predictions.csv"
     # The child command loads only the artifact and feature CSV: no source CSV or labels.
-    subprocess.run([
-        sys.executable, "-m", "telco_churn.scripts.predict_pipeline",
-        "--artifact", str(artifact), "--input", str(batch_path), "--output", str(loaded_path),
-    ], cwd=PROJECT_ROOT, check=True)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "telco_churn.scripts.predict_pipeline",
+            "--artifact",
+            str(artifact),
+            "--input",
+            str(batch_path),
+            "--output",
+            str(loaded_path),
+        ],
+        cwd=PROJECT_ROOT,
+        check=True,
+    )
     reloaded = pd.read_csv(loaded_path)
     np.testing.assert_allclose(original_scores, reloaded["score"], rtol=0, atol=1e-12)
     np.testing.assert_array_equal(original["predicted"], reloaded["predicted"])
@@ -61,14 +72,20 @@ def save_and_verify(selected, comparison, examples):
     metadata = {
         "created_utc": datetime.now(UTC).isoformat(),
         "artifact_sha256": sha256(artifact),
-        "source": {"path": "data/raw/telco.csv",
-                   "sha256": sha256(PROJECT_ROOT / "data/raw/telco.csv")},
+        "source": {
+            "path": "data/raw/telco.csv",
+            "sha256": sha256(PROJECT_ROOT / "data/raw/telco.csv"),
+        },
         "seed": SEED,
         "customer_allocations": {
             name: group["customerID"].tolist() for name, group in allocations.groupby("split")
         },
-        "feature_roles": {"numeric": NUMERIC_FEATURES, "categorical": CATEGORICAL_FEATURES,
-                          "identifier": "customerID", "target": "Churn"},
+        "feature_roles": {
+            "numeric": NUMERIC_FEATURES,
+            "categorical": CATEGORICAL_FEATURES,
+            "identifier": "customerID",
+            "target": "Churn",
+        },
         "input_schema": {
             "numeric": "numbers or numeric text; missing accepted; blank TotalCharges -> missing",
             "categorical": "text or missing; unknown values ignored by encoder",
@@ -84,17 +101,26 @@ def save_and_verify(selected, comparison, examples):
         "positive_class": "Churn = Yes (1); No = 0",
         "threshold": 0.5,
         "confusion_matrix_order": comparison["confusion_matrix_order"],
-        "environment": {"python": platform.python_version(), "platform": platform.platform(),
-                        "packages": {name: version(name) for name in
-                                     ["scikit-learn", "pandas", "numpy", "scipy", "joblib"]}},
+        "environment": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "packages": {
+                name: version(name)
+                for name in ["scikit-learn", "pandas", "numpy", "scipy", "joblib"]
+            },
+        },
         "code_sha256": {p.relative_to(PROJECT_ROOT).as_posix(): sha256(p) for p in source_files},
         "reproduction_command": "uv run python -m telco_churn.scripts.train_pipeline --save",
-        "reload_check": {"fresh_process": True, "rows": len(examples),
-                         "class_predictions_equal": True, "probability_atol": 1e-12,
-                         "probability_rtol": 0,
-                         "max_probability_difference": float(
-                             np.max(np.abs(original_scores - reloaded["score"].to_numpy()))
-                         )},
+        "reload_check": {
+            "fresh_process": True,
+            "rows": len(examples),
+            "class_predictions_equal": True,
+            "probability_atol": 1e-12,
+            "probability_rtol": 0,
+            "max_probability_difference": float(
+                np.max(np.abs(original_scores - reloaded["score"].to_numpy()))
+            ),
+        },
         "test_evaluated": False,
     }
     (destination / "metadata.json").write_text(
