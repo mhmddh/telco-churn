@@ -29,11 +29,15 @@ def main():
     bundle = PROJECT_ROOT / "models/selected_pipeline"
     metadata = json.loads((bundle / "metadata.json").read_text())
     artifact = bundle / "pipeline.joblib"
-    require(hashlib.sha256(artifact.read_bytes()).hexdigest() == metadata["artifact_sha256"],
-            "Artifact hash does not match metadata")
+    require(
+        hashlib.sha256(artifact.read_bytes()).hexdigest() == metadata["artifact_sha256"],
+        "Artifact hash does not match metadata",
+    )
     source = PROJECT_ROOT / metadata["source"]["path"]
-    require(hashlib.sha256(source.read_bytes()).hexdigest() == metadata["source"]["sha256"],
-            "Source hash does not match metadata")
+    require(
+        hashlib.sha256(source.read_bytes()).hexdigest() == metadata["source"]["sha256"],
+        "Source hash does not match metadata",
+    )
     pipe = joblib.load(artifact)  # This project's trusted artifact only.
     checks = {}
 
@@ -44,18 +48,23 @@ def main():
     # 1. Check all allocations; do not evaluate the reserved test customers.
     df = pd.read_csv(source)
     allocations = pd.read_csv(bundle / "customer_splits.csv")
-    require(not df.customerID.isna().any() and not df.customerID.duplicated().any(),
-            "Source IDs must be present and unique")
-    require(not allocations.customerID.isna().any()
-            and not allocations.customerID.duplicated().any(), "Repeated or missing allocation ID")
+    require(
+        not df.customerID.isna().any() and not df.customerID.duplicated().any(),
+        "Source IDs must be present and unique",
+    )
+    require(
+        not allocations.customerID.isna().any() and not allocations.customerID.duplicated().any(),
+        "Repeated or missing allocation ID",
+    )
     require(set(allocations.split) == {"train", "validation", "test"}, "Invalid split names")
     require(set(allocations.customerID) == set(df.customerID), "Incomplete allocations")
     groups = {name: set(group.customerID) for name, group in allocations.groupby("split")}
     for a, b in [("train", "validation"), ("train", "test"), ("validation", "test")]:
         require(not groups[a] & groups[b], f"Overlap: {a}, {b}")
-    require(all(groups[name] == set(ids)
-                for name, ids in metadata["customer_allocations"].items()),
-            "Allocations differ from metadata")
+    require(
+        all(groups[name] == set(ids) for name, ids in metadata["customer_allocations"].items()),
+        "Allocations differ from metadata",
+    )
     passed("disjoint_splits", {name: len(ids) for name, ids in groups.items()})
 
     # 2. Compare fitted numeric statistics with independently computed training statistics.
@@ -68,13 +77,20 @@ def main():
     imputed_train = train[NUMERIC_FEATURES].fillna(dict(zip(NUMERIC_FEATURES, medians)))
     np.testing.assert_allclose(scaler.mean_, imputed_train.mean(), rtol=0, atol=1e-10)
     full_medians = parse_features(df)[NUMERIC_FEATURES].median().to_numpy()
-    require(not np.allclose(medians, full_medians),
-            "Training/full medians coincide; this dataset cannot distinguish the two")
-    passed("training_only_statistics", {
-        "features": NUMERIC_FEATURES, "fitted_medians": imputer.statistics_.tolist(),
-        "training_medians": medians.tolist(), "full_dataset_medians": full_medians.tolist(),
-        "scaler_mean_matches_imputed_training": True,
-    })
+    require(
+        not np.allclose(medians, full_medians),
+        "Training/full medians coincide; this dataset cannot distinguish the two",
+    )
+    passed(
+        "training_only_statistics",
+        {
+            "features": NUMERIC_FEATURES,
+            "fitted_medians": imputer.statistics_.tolist(),
+            "training_medians": medians.tolist(),
+            "full_dataset_medians": full_medians.tolist(),
+            "scaler_mean_matches_imputed_training": True,
+        },
+    )
 
     # 3. Check numeric and categorical fitted statistics before and after prediction.
     encoder = pipe.named_steps["preprocessor"].named_transformers_["cat"].named_steps["encoder"]
@@ -106,10 +122,14 @@ def main():
     encoded = cat.transform(parse_features(unknown)[CATEGORICAL_FEATURES])
     if hasattr(encoded, "toarray"):
         encoded = encoded.toarray()
-    require(np.all(encoded[0, :len(encoder.categories_[0])] == 0),
-            "Unknown Contract was not encoded as zeros")
-    require(np.isfinite(pipe.predict_proba(parse_features(unknown))).all(),
-            "Unknown-category prediction failed")
+    require(
+        np.all(encoded[0, : len(encoder.categories_[0])] == 0),
+        "Unknown Contract was not encoded as zeros",
+    )
+    require(
+        np.isfinite(pipe.predict_proba(parse_features(unknown))).all(),
+        "Unknown-category prediction failed",
+    )
     passed("unknown_category", "Unseen Contract encodes as zeros; reliability is not established")
 
     # 5. A required column cannot disappear silently at the inference boundary.
@@ -122,7 +142,7 @@ def main():
 
     # 6. Run inference in an empty working directory, blocking fit and source CSV access.
     # The child can read only the label-free input CSV through pandas.
-    child = '''
+    child = """
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -148,25 +168,46 @@ with patch.object(pd, "read_csv", side_effect=guarded_read):
          patch.object(StandardScaler, "fit", side_effect=AssertionError("Refitting forbidden")), \\
          patch.object(OneHotEncoder, "fit", side_effect=AssertionError("Refitting forbidden")):
         predict_batch(artifact, customers).to_csv(output_path, index=False)
-'''
+"""
     with TemporaryDirectory() as temporary:
         output = Path(temporary) / "predictions.csv"
-        subprocess.run([
-            sys.executable, "-c", child, str(PROJECT_ROOT), str(artifact),
-            str(bundle / "example_customers.csv"), str(output),
-        ], cwd=temporary, check=True, capture_output=True, text=True)
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                child,
+                str(PROJECT_ROOT),
+                str(artifact),
+                str(bundle / "example_customers.csv"),
+                str(output),
+            ],
+            cwd=temporary,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         loaded = pd.read_csv(output)
     original = pd.read_csv(bundle / "original_predictions.csv")
     np.testing.assert_array_equal(original.predicted, loaded.predicted)
     np.testing.assert_allclose(original.score, loaded.score, rtol=0, atol=1e-12)
-    passed("fresh_process_reload", {
-        "rows": len(loaded), "class_predictions_equal": True,
-        "max_probability_difference": float(np.max(np.abs(original.score - loaded.score))),
-        "atol": 1e-12, "rtol": 0, "fit_blocked": True, "training_csv_access_blocked": True,
-    })
+    passed(
+        "fresh_process_reload",
+        {
+            "rows": len(loaded),
+            "class_predictions_equal": True,
+            "max_probability_difference": float(np.max(np.abs(original.score - loaded.score))),
+            "atol": 1e-12,
+            "rtol": 0,
+            "fit_blocked": True,
+            "training_csv_access_blocked": True,
+        },
+    )
 
-    report = {"checks": checks, "test_evaluated": False,
-              "peer_review": "Pending: a classmate must reproduce and report an issue/resolution"}
+    report = {
+        "checks": checks,
+        "test_evaluated": False,
+        "peer_review": "Pending: a classmate must reproduce and report an issue/resolution",
+    }
     report_path = PROJECT_ROOT / "reports/reliability_checks.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"All {len(checks)} checks passed. Evidence: {report_path}")

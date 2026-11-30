@@ -90,14 +90,18 @@ def evaluate_model(candidate, X_valid, y_valid):
     precision, recall, f1, _ = precision_recall_fscore_support(
         y_valid, predicted, average="binary", pos_label=1, zero_division=0
     )
-    return {
-        "average_precision": float(average_precision_score(y_valid, scores)),
-        "precision": float(precision),
-        "recall": float(recall),
-        "f1": float(f1),
-        "accuracy": float(accuracy_score(y_valid, predicted)),
-        "confusion_matrix": confusion_matrix(y_valid, predicted, labels=[0, 1]).tolist(),
-    }, scores, predicted
+    return (
+        {
+            "average_precision": float(average_precision_score(y_valid, scores)),
+            "precision": float(precision),
+            "recall": float(recall),
+            "f1": float(f1),
+            "accuracy": float(accuracy_score(y_valid, predicted)),
+            "confusion_matrix": confusion_matrix(y_valid, predicted, labels=[0, 1]).tolist(),
+        },
+        scores,
+        predicted,
+    )
 
 
 def candidate_classifiers():
@@ -123,13 +127,21 @@ def git_identity():
     """Return the commit and whether tracked files were edited during this run."""
     try:
         commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True,
-            check=True, text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            check=True,
+            text=True,
         ).stdout.strip()
-        dirty = bool(subprocess.run(
-            ["git", "status", "--porcelain"], cwd=PROJECT_ROOT, capture_output=True,
-            check=True, text=True
-        ).stdout.strip())
+        dirty = bool(
+            subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=PROJECT_ROOT,
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout.strip()
+        )
     except (OSError, subprocess.CalledProcessError):
         return "unavailable", "unavailable"
     return commit, str(dirty).lower()
@@ -152,14 +164,22 @@ def track_candidate(name, classifier, train, valid, X_train, y_train, X_valid, y
     }
     provenance = {
         "source": {"path": "data/raw/telco.csv", "sha256": source_sha256(source)},
-        "customer_allocations": {"path": "reports/customer_splits.csv",
-                                 "sha256": source_sha256(allocations)},
-        "feature_roles": {"numeric": NUMERIC_FEATURES, "categorical": CATEGORICAL_FEATURES,
-                          "identifier_excluded": "customerID", "target_excluded": "Churn"},
+        "customer_allocations": {
+            "path": "reports/customer_splits.csv",
+            "sha256": source_sha256(allocations),
+        },
+        "feature_roles": {
+            "numeric": NUMERIC_FEATURES,
+            "categorical": CATEGORICAL_FEATURES,
+            "identifier_excluded": "customerID",
+            "target_excluded": "Churn",
+        },
         "class_mapping": {"No": 0, "Yes": 1},
         "evaluation": {
-            "split": "validation", "primary_metric": "average precision",
-            "scores": "predict_proba column associated with class 1", "threshold": 0.5,
+            "split": "validation",
+            "primary_metric": "average precision",
+            "scores": "predict_proba column associated with class 1",
+            "threshold": 0.5,
             "confusion_matrix_order": "rows actual; columns predicted; labels [0, 1]",
             "test_set_evaluated": False,
         },
@@ -176,14 +196,16 @@ def track_candidate(name, classifier, train, valid, X_train, y_train, X_valid, y
     valid_dataset = mlflow.data.from_pandas(valid, name="telco_validation", targets="Churn")
     with mlflow.start_run(run_name=f"{name}-tp03") as run:
         mlflow.log_params(parameters)
-        mlflow.set_tags({
-            "candidate_name": name,
-            "run_purpose": "candidate_comparison",
-            "git_commit": commit,
-            "git_working_tree_dirty": dirty,
-            "data_sha256": provenance["source"]["sha256"],
-            "allocation_sha256": provenance["customer_allocations"]["sha256"],
-        })
+        mlflow.set_tags(
+            {
+                "candidate_name": name,
+                "run_purpose": "candidate_comparison",
+                "git_commit": commit,
+                "git_working_tree_dirty": dirty,
+                "data_sha256": provenance["source"]["sha256"],
+                "allocation_sha256": provenance["customer_allocations"]["sha256"],
+            }
+        )
         mlflow.log_input(train_dataset, context="training")
         mlflow.log_input(valid_dataset, context="validation")
         candidate = build_pipeline(classifier)
@@ -191,22 +213,41 @@ def track_candidate(name, classifier, train, valid, X_train, y_train, X_valid, y
         candidate.fit(X_train, y_train)
         fit_seconds = perf_counter() - start
         metrics, _, _ = evaluate_model(candidate, X_valid, y_valid)
-        mlflow.log_metrics({
-            **{f"val_{metric}": value for metric, value in metrics.items()
-               if metric != "confusion_matrix"},
-            "fit_seconds": fit_seconds,
-        })
+        mlflow.log_metrics(
+            {
+                **{
+                    f"val_{metric}": value
+                    for metric, value in metrics.items()
+                    if metric != "confusion_matrix"
+                },
+                "fit_seconds": fit_seconds,
+            }
+        )
         with TemporaryDirectory() as temporary:
             matrix_path = Path(temporary) / "validation_confusion_matrix.json"
-            matrix_path.write_text(json.dumps({
-                "labels": [0, 1], "rows": "actual", "columns": "predicted",
-                "matrix": metrics["confusion_matrix"],
-            }, indent=2) + "\n", encoding="utf-8")
+            matrix_path.write_text(
+                json.dumps(
+                    {
+                        "labels": [0, 1],
+                        "rows": "actual",
+                        "columns": "predicted",
+                        "matrix": metrics["confusion_matrix"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
             mlflow.log_artifact(str(matrix_path))
         mlflow.log_dict(provenance, "provenance.json")
         print(f"Run ID: {run.info.run_id}")
         print(f"Validation average precision: {metrics['average_precision']:.4f}")
-        return {"run_id": run.info.run_id, "candidate": name, "fit_seconds": fit_seconds, **metrics}
+        return {
+            "run_id": run.info.run_id,
+            "candidate": name,
+            "fit_seconds": fit_seconds,
+            **metrics,
+        }
 
 
 def track_candidate_comparison(train, valid, X_train, y_train, X_valid, y_valid, report_dir):
@@ -220,7 +261,9 @@ def track_candidate_comparison(train, valid, X_train, y_train, X_valid, y_valid,
     selected = max(records, key=lambda record: record["average_precision"])
     table = pd.DataFrame(records)
     table["decision"] = "not selected"
-    table.loc[table["run_id"] == selected["run_id"], "decision"] = "selected: highest validation AP"
+    table.loc[table["run_id"] == selected["run_id"], "decision"] = (
+        "selected: highest validation AP"
+    )
     table.to_csv(report_dir / "tp03_candidate_comparison.csv", index=False)
     selection = (
         f"Selected {selected['candidate']} (run {selected['run_id']}) because its validation "
@@ -233,8 +276,11 @@ def track_candidate_comparison(train, valid, X_train, y_train, X_valid, y_valid,
         "# TP03 candidate selection\n\n" + selection + "\n", encoding="utf-8"
     )
     print("\nMLflow candidate comparison:")
-    print(table[["candidate", "run_id", "average_precision", "recall", "f1", "decision"]]
-          .to_string(index=False))
+    print(
+        table[["candidate", "run_id", "average_precision", "recall", "f1", "decision"]].to_string(
+            index=False
+        )
+    )
     print(selection)
     return selected
 
@@ -248,9 +294,7 @@ def log_selected_model(X_train, y_train, X_valid, y_valid, report_dir):
     if not comparison_path.exists():
         raise FileNotFoundError("Run --track-all before logging the selected model.")
     comparison = pd.read_csv(comparison_path)
-    selected_rows = comparison.loc[
-        comparison["decision"].eq("selected: highest validation AP")
-    ]
+    selected_rows = comparison.loc[comparison["decision"].eq("selected: highest validation AP")]
     if len(selected_rows) != 1:
         raise ValueError("Comparison must contain exactly one selected candidate.")
     selected = selected_rows.iloc[0]
@@ -340,30 +384,48 @@ def verify_registered_model(X_train, y_train, X_valid, report_dir):
     examples = X_valid.head(5).copy()
     positive_column = list(original_pipeline.classes_).index(1)
     original_scores = original_pipeline.predict_proba(examples)[:, positive_column]
-    original = pd.DataFrame({
-        "score": original_scores, "predicted": (original_scores >= 0.5).astype(int),
-    })
+    original = pd.DataFrame(
+        {
+            "score": original_scores,
+            "predicted": (original_scores >= 0.5).astype(int),
+        }
+    )
     examples_path = report_dir / "tp03_inference_examples.csv"
     original_path = report_dir / "tp03_original_predictions.csv"
     reloaded_path = report_dir / "tp03_alias_predictions.csv"
     examples.to_csv(examples_path, index=False)
     original.to_csv(original_path, index=False)
     # The child command imports no training entry point, calls no fit method and has no labels.
-    subprocess.run([
-        sys.executable, "-m", "telco_churn.scripts.predict_registered_model",
-        "--model-uri", alias["uri"], "--input", str(examples_path), "--output", str(reloaded_path),
-    ], cwd=PROJECT_ROOT, check=True)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "telco_churn.scripts.predict_registered_model",
+            "--model-uri",
+            alias["uri"],
+            "--input",
+            str(examples_path),
+            "--output",
+            str(reloaded_path),
+        ],
+        cwd=PROJECT_ROOT,
+        check=True,
+    )
     reloaded = pd.read_csv(reloaded_path)
     np.testing.assert_array_equal(original["predicted"], reloaded["predicted"])
     np.testing.assert_allclose(original["score"], reloaded["score"], rtol=0, atol=1e-12)
     max_difference = float(np.max(np.abs(original["score"] - reloaded["score"])))
     handover["fresh_process_check"] = {
         "command": "uv run python -m telco_churn.scripts.predict_registered_model "
-                   "--input reports/tp03_inference_examples.csv "
-                   "--output reports/tp03_alias_predictions.csv",
-        "examples": len(examples), "labels_provided": False, "fit_called": False,
-        "class_predictions_equal": True, "probability_atol": 1e-12,
-        "probability_rtol": 0, "max_probability_difference": max_difference,
+        "--input reports/tp03_inference_examples.csv "
+        "--output reports/tp03_alias_predictions.csv",
+        "examples": len(examples),
+        "labels_provided": False,
+        "fit_called": False,
+        "class_predictions_equal": True,
+        "probability_atol": 1e-12,
+        "probability_rtol": 0,
+        "max_probability_difference": max_difference,
     }
     handover_path.write_text(json.dumps(handover, indent=2) + "\n", encoding="utf-8")
     print("Fresh-process alias load verified: equal classes; probabilities agree within 1e-12.")
@@ -387,12 +449,14 @@ def compare_models(X_train, y_train, X_valid, y_valid, customer_ids, report_dir)
         fit_seconds = perf_counter() - start
         fitted[name] = candidate
         metrics, scores, predicted = evaluate_model(candidate, X_valid, y_valid)
-        results.append({
-            "model": name,
-            "fit_seconds": fit_seconds,
-            "parameters": classifier.get_params(),
-            **metrics,
-        })
+        results.append(
+            {
+                "model": name,
+                "fit_seconds": fit_seconds,
+                "parameters": classifier.get_params(),
+                **metrics,
+            }
+        )
         predictions[f"{name}_score"] = scores
         predictions[f"{name}_predicted"] = predicted
 
@@ -431,11 +495,14 @@ def compare_models(X_train, y_train, X_valid, y_valid, customer_ids, report_dir)
     table.to_csv(report_dir / "model_comparison.csv", index=False)
     predictions.to_csv(report_dir / "model_comparison_predictions.csv", index=False)
     (report_dir / "model_selection.txt").write_text(
-        "Criterion chosen in advance: highest validation average precision.\n"
-        + decision + "\n", encoding="utf-8"
+        "Criterion chosen in advance: highest validation average precision.\n" + decision + "\n",
+        encoding="utf-8",
     )
-    print(table[["model", "average_precision", "precision", "recall", "f1", "accuracy",
-                 "fit_seconds"]].to_string(index=False))
+    print(
+        table[
+            ["model", "average_precision", "precision", "recall", "f1", "accuracy", "fit_seconds"]
+        ].to_string(index=False)
+    )
     print(decision)
     return fitted[selected["model"]], report
 
@@ -477,32 +544,45 @@ def main():
     parser.add_argument("--compare", action="store_true", help="Run the part 3 comparison")
     parser.add_argument("--save", action="store_true", help="Compare, save and verify the winner")
     parser.add_argument(
-        "--track", choices=candidate_classifiers().keys(),
+        "--track",
+        choices=candidate_classifiers().keys(),
         help="Track one candidate in MLflow for TP03 parts 2 and 3",
     )
     parser.add_argument(
-        "--track-all", action="store_true",
+        "--track-all",
+        action="store_true",
         help="Track the three learned candidate configurations for TP03 part 3",
     )
     parser.add_argument(
-        "--log-selected-model", action="store_true",
+        "--log-selected-model",
+        action="store_true",
         help="Log the selected pipeline in its source MLflow run for TP03 part 4",
     )
     parser.add_argument(
-        "--register-selected-model", action="store_true",
+        "--register-selected-model",
+        action="store_true",
         help="Register the logged selected model and assign the candidate alias",
     )
     parser.add_argument(
-        "--verify-registered-model", action="store_true",
+        "--verify-registered-model",
+        action="store_true",
         help="Load the candidate alias in a new process and compare predictions",
     )
     args = parser.parse_args()
-    X_train, y_train, X_valid, y_valid, customer_ids, report_dir, train, valid = load_training_data()
+    X_train, y_train, X_valid, y_valid, customer_ids, report_dir, train, valid = (
+        load_training_data()
+    )
 
     if args.track:
         track_candidate(
-            args.track, candidate_classifiers()[args.track], train, valid,
-            X_train, y_train, X_valid, y_valid,
+            args.track,
+            candidate_classifiers()[args.track],
+            train,
+            valid,
+            X_train,
+            y_train,
+            X_valid,
+            y_valid,
         )
         return
 

@@ -1,6 +1,5 @@
-from pathlib import Path
 import hashlib
-
+from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 source = PROJECT_ROOT / "data" / "raw" / "telco.csv"
