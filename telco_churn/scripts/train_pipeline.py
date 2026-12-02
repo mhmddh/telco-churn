@@ -64,7 +64,7 @@ def build_pipeline(classifier):
     categorical_transformer = Pipeline(
         [
             ("imputer", SimpleImputer(strategy="constant", fill_value=MISSING_CATEGORY)),
-            ("encoder", OneHotEncoder(handle_unknown="error")),
+            ("encoder", OneHotEncoder(handle_unknown="ignore")),
         ]
     )
     preprocessor = ColumnTransformer(
