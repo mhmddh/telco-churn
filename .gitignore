@@ -15,8 +15,6 @@ htmlcov/
 /reports/**
 !/reports/**/
 !/reports/**/.gitkeep
-!/reports/TP04-explanation.docx
-!/reports/tp05_summary.md
 
 # Mac OS-specific storage files
 .DS_Store
