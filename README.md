@@ -455,3 +455,241 @@ database without artifacts leaves model metadata but not a loadable model; model
 files without the database lose the run and registry/alias relationships. Another
 machine needs a compatible environment and project package plus access to shared
 or exported metadata and artifacts; a local MLflow URI alone is insufficient.
+
+## TP06 part 1: freeze the registered model for serving
+
+The service serves one fixed numbered version, not an alias: `models:/telco-churn/1`
+(source run `d8bc7abc5f6a49d7b8840d217f758963`, alias `candidate` at export time).
+An alias can move; version 1 always means the same model.
+
+Start the MLflow server (see TP03 part 5), then build the serving bundle:
+
+```powershell
+uv run python -m telco_churn.scripts.export_serving_model
+```
+
+The script:
+
+1. checks that this environment matches the one MLflow recorded for version 1
+   (Python 3.12.16, scikit-learn 1.9.1, pandas 3.1.0, numpy 2.5.4, scipy 1.18.1,
+   cloudpickle 3.1.2, mlflow 3.18.0), and stops on any mismatch;
+2. loads `models:/telco-churn/1` with `mlflow.sklearn.load_model` and saves it to
+   `artifacts/serving/pipeline.joblib`;
+3. scores `examples/customer.json` (one synthetic customer) with the TP02
+   inference code and writes `artifacts/serving/model_info.json`. That file records
+   the model name, version, source run ID, artifact SHA-256, input columns,
+   `classes_`, the class-1 index, the threshold and the reference probability.
+
+`artifacts/` is git-ignored: the model binary and generated metadata are rebuilt
+with the command above, never committed. The folder stays on disk in the project
+root, so a local Docker build can still copy it.
+
+Checkpoint: score the same customer through the existing CLI and compare with
+`reference_probability` in `model_info.json`:
+
+```powershell
+uv run python -c "import json, pandas as pd; pd.DataFrame([json.load(open('examples/customer.json'))]).to_csv('artifacts/customer.csv', index=False)"
+uv run python -m telco_churn.scripts.predict_pipeline --artifact artifacts/serving/pipeline.joblib --input artifacts/customer.csv --output artifacts/customer_pred.csv
+```
+
+| Model version | Example | `classes_` | Class-1 index | Class-1 probability | Prediction |
+| --- | --- | --- | --- | --- | --- |
+| `telco-churn` 1 | `examples/customer.json` | `[0, 1]` | 1 | 0.5270874545122733 | 1 (churn) |
+
+Loading `models:/telco-churn/1` from the registry with
+`predict_registered_model --model-uri models:/telco-churn/1` gives the same
+probability, so the frozen file matches the registered version.
+
+## TP06 parts 2 and 3: serve the Pipeline and check the API contract
+
+`telco_churn/api.py` loads `artifacts/serving/` once at startup. It checks the
+artifact's SHA-256 against `model_info.json` before unpickling, and it never
+contacts MLflow. Set `TELCO_SERVING_DIR` to serve a bundle from another folder.
+
+```powershell
+uv run --locked uvicorn telco_churn.api:app --host 127.0.0.1 --port 8000
+```
+
+- `GET /health` returns `{"status": "ok", "model_version": "1"}`.
+- `POST /predict` takes one customer with the six TP02 input columns and returns
+  `churn_probability` (class 1, located through `classes_`) and `model_version`.
+- The request schema is strict: wrong types, extra fields or a missing field get a
+  422. `TotalCharges` must be present but may be `null`. The interactive schema is at
+  `http://127.0.0.1:8000/docs`.
+
+Manual checks on the same `examples/customer.json` record (in PowerShell, call
+`curl.exe`, not the `curl` alias):
+
+```powershell
+curl.exe -fsS http://127.0.0.1:8000/health
+curl.exe -fsS -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" --data-binary "@examples/customer.json"
+uv run python -c "import json; d = json.load(open('examples/customer.json')); d.pop('Contract'); json.dump(d, open('artifacts/customer_no_contract.json', 'w'))"
+curl.exe -sS -i -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" --data-binary "@artifacts/customer_no_contract.json"
+```
+
+The same checks as one command. The reference probability is computed here, outside
+the API: the script hashes `pipeline.joblib`, compares the hash with the manifest, and
+scores the record with the TP02 `predict_batch`. Tolerance: absolute difference of at
+most `1e-6`. The exit status is 0 when every check passes, 1 when a check fails, and 2
+when the bundle or the API cannot be reached.
+
+```powershell
+uv run --locked python -m telco_churn.scripts.check_api_contract --url http://127.0.0.1:8000
+```
+
+| Check | Local API (port 8000) |
+| --- | --- |
+| `/health` | 200, `model_version` `"1"` (matches the manifest) |
+| `/predict` | 200, `churn_probability` 0.5270874545122733, finite and in [0, 1], `model_version` `"1"` |
+| API vs direct Pipeline | 0.5270874545122733 vs 0.5270874545122733, difference 0 (≤ 1e-6) |
+| Missing `Contract` | `HTTP/1.1 422 Unprocessable Entity`, `{"type": "missing", "loc": ["body", "Contract"], "msg": "Field required"}` |
+
+A healthy process or an HTTP 200 does not prove that the right model is packaged.
+A stale bundle, a model retrained under the same version number, swapped class
+columns or different preprocessing all still return a plausible probability in [0, 1].
+Only the comparison with the reference ties the answer to version 1.
+`tests/test_check_api_contract.py` shows this: it serves a wrongly trained Pipeline
+under the right version, and health, predict and the 422 check all pass, but the
+reference check fails.
+
+## TP06 part 4: build and run a Docker image
+
+The image contains the API, its locked dependencies and the serving bundle. It
+needs no MLflow server and no host volume. Run `export_serving_model` (part 1)
+first, because the build copies `artifacts/serving/`. Build from the repository
+root, then run the container on host loopback port 8001:
+
+```powershell
+docker build -t telco-churn-api:v1 .
+docker run --rm --name telco-tp06 -p 127.0.0.1:8001:8000 telco-churn-api:v1
+```
+
+Stop it with Ctrl+C or `docker stop telco-tp06`. `--rm` deletes the container
+afterwards.
+
+### Selected versions
+
+Both images are pinned by tag, which is readable, and by digest, which cannot
+change. A tag pushed again under the same name cannot silently change the build.
+
+| Component | Image | Why this one |
+| --- | --- | --- |
+| Base | `python:3.12.16-slim-trixie` (Debian 13, slim), `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | The same Python patch release as the model's `training_environment`, and it satisfies `requires-python ~=3.12.0`. |
+| uv | `ghcr.io/astral-sh/uv:0.13.9`, `sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d` | The uv release that wrote `uv.lock`. |
+
+`uv sync --locked --no-dev` installs exactly what `uv.lock` lists. It fails if
+`pyproject.toml` and the lockfile disagree, and `UV_PYTHON_DOWNLOADS=never` stops
+it from fetching a different Python. Inside the image the versions match
+`model_info.json`: Python 3.12.16, scikit-learn 1.9.1, pandas 3.1.0, numpy 2.5.4,
+scipy 1.18.1, cloudpickle 3.1.2 and mlflow 3.18.0.
+
+The Dockerfile installs the third-party dependencies first, then the package
+source, then the bundle. Editing the code or exporting the model again does not
+reinstall the 130 packages.
+
+### What goes into the image
+
+`.dockerignore` works as an allowlist:
+
+1. It ignores everything (`*`).
+2. It adds back only `pyproject.toml`, `uv.lock`, `README.md` (flit needs it,
+   because it is the declared project readme), `telco_churn/`,
+   `artifacts/serving/pipeline.joblib` and `artifacts/serving/model_info.json`.
+3. It excludes again any caches, `.env` files and MLflow tracking data inside
+   those paths.
+
+A new file in the project, such as a dataset, an `.env` file or `mlflow.db`,
+stays out of the image unless it is added to the list. Both serving files are
+named explicitly, so the ignore rules cannot drop them by accident.
+
+Checked:
+
+- The build context is 2.1 MB and holds only those files.
+- In the running container, `ls -A /app` shows `.venv`, `README.md`, `artifacts`,
+  `pyproject.toml`, `telco_churn` and `uv.lock`.
+- A search for `.env*`, `.git`, `*.csv`, `mlflow.db*`, `mlruns` and `mlartifacts`
+  outside the virtualenv finds nothing.
+
+### Artifact path
+
+The bundle is copied to the fixed path `/app/artifacts/serving/`, and
+`TELCO_SERVING_DIR` points there. `model_info.json` names the model by file name
+only (`"artifact": "pipeline.joblib"`). The API resolves that name relative to the
+serving directory. No absolute path from the machine or folder where training or
+export ran ends up in the image.
+
+### Non-root user
+
+The API runs as `app` (uid 10001). Everything under `/app` belongs to root. The
+bundle files are read-only (`0444`), and the directories are `0755`. The process
+can read the code, the virtualenv and the model but cannot change them: `touch` in
+the serving directory gives `Permission denied`.
+
+The first build failed this check:
+
+- It used `COPY --chmod=0444` on its own. BuildKit also applied that mode to the
+  directories COPY created, so `/app/artifacts/serving` became `dr--r--r--`.
+- uid 10001 could not enter that directory. The API stopped at startup with
+  `PermissionError: [Errno 13] Permission denied: '/app/artifacts/serving/model_info.json'`
+  (exit code 3). It refused to start rather than serve without a model.
+- The fix is `RUN mkdir -p /app/artifacts/serving` (mode `0755`) before the COPY.
+- Running as root would have hidden the bug, because root ignores permission bits.
+
+### Checks against the container
+
+Run these from a second terminal while the container is running:
+
+```powershell
+curl.exe -fsS http://127.0.0.1:8001/health
+curl.exe -fsS -X POST http://127.0.0.1:8001/predict -H "Content-Type: application/json" --data-binary "@examples/customer.json"
+curl.exe -sS -i -X POST http://127.0.0.1:8001/predict -H "Content-Type: application/json" --data-binary "@artifacts/customer_no_contract.json"
+uv run --locked python -m telco_churn.scripts.check_api_contract --url http://127.0.0.1:8001
+```
+
+| Check | Container (port 8001) |
+| --- | --- |
+| `/health` | 200, `{"status":"ok","model_version":"1"}` |
+| `/predict` | 200, `churn_probability` 0.5270874545122733, `model_version` `"1"` |
+| API vs direct Pipeline | 0.5270874545122733 vs 0.5270874545122733, difference 0 (≤ 1e-6) |
+| Missing `Contract` | 422, `{"type": "missing", "loc": ["body", "Contract"], "msg": "Field required"}` |
+| `check_api_contract` | 4/4 checks pass, exit status 0 |
+
+The reference probability is computed on the host from the host copy of the
+bundle. The copy in the image has the same SHA-256
+(`5506a22ea36f71141ad02ec8c5c04168899719d2dc5c2b12cc4cc7df20d8cdce`, from
+`sha256sum` in the container), and the API checks that hash again at startup.
+
+### How the check rules out MLflow
+
+No MLflow server was running during the check, because nothing was listening on
+port 5000. The evidence that the container does not need one:
+
+- `docker run` has no `-v`, so the model comes from the image, not from the host.
+- The image contains no tracking data: no `mlflow.db`, `mlruns` or `mlartifacts`.
+- In the container, after importing `telco_churn.api` and loading the bundle,
+  `"mlflow" in sys.modules` is `False`.
+- The container's only socket is the one listening on `0.0.0.0:8000`. It has no
+  outbound connections (checked with `/proc/net/tcp`).
+
+mlflow is still installed in the image, because `pyproject.toml` lists it as a
+runtime dependency for the training and export scripts. That is most of the
+1.41 GB image size. One possible improvement is to move mlflow into a separate
+dependency group that the serving image does not install.
+
+### Why Uvicorn binds to `0.0.0.0` while Docker publishes only on `127.0.0.1`
+
+The container has its own network namespace, so the two addresses apply to
+different machines.
+
+- Inside the container, `127.0.0.1` is the container's own loopback, not the
+  host's. Docker forwards published traffic to the container's bridge interface
+  (`eth0`), not to its loopback. The Uvicorn log shows the health request
+  arriving from `172.17.0.1`, the Docker bridge gateway.
+- If Uvicorn listened only on `127.0.0.1`, it would never receive that traffic.
+  Binding to `0.0.0.0` makes it listen on the container's interfaces. Those
+  interfaces are reachable only through the Docker network and the port mapping.
+- The `-p` mapping decides who can reach the API from outside. With
+  `127.0.0.1:8001:8000`, Docker listens only on the host's loopback, so only
+  programs on this machine can call the API.
+- A plain `-p 8001:8000` would listen on every host interface. Other machines on
+  the network could then reach an API that has no authentication.

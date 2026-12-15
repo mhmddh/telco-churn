@@ -1,0 +1,29 @@
+# Allowlist: ignore everything, then re-include only what the image needs.
+# Anything new added to the repo (datasets, secrets, tracking data) stays out
+# of the build context by default.
+*
+
+# Package build inputs and lockfile (flit reads README.md as the project readme)
+!pyproject.toml
+!uv.lock
+!README.md
+
+# API and package source
+!telco_churn/
+
+# The two serving files only; the rest of artifacts/ stays out
+!artifacts/serving/pipeline.joblib
+!artifacts/serving/model_info.json
+
+# Never ship these, even if they appear inside an allowed folder.
+# (.git/, .venv/, data/, mlflow.db, mlartifacts/, mlruns/, models/ and the
+# top-level .env are already excluded by the leading "*".)
+**/__pycache__
+**/*.py[cod]
+**/.env
+**/.env.*
+**/.pytest_cache
+**/.ruff_cache
+**/mlflow.db*
+**/mlruns
+**/mlartifacts

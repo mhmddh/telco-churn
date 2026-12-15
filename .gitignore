@@ -6,6 +6,8 @@ mlflow.db
 mlflow.db-*
 mlartifacts/
 mlruns/
+# TP06 serving bundle: rebuilt by export_serving_model, never committed
+/artifacts/
 .pytest_cache/
 .coverage
 coverage.xml

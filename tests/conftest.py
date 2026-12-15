@@ -1,10 +1,16 @@
-"""Small, synthetic fixtures for TP04 behavior tests."""
+"""Small, synthetic fixtures for the TP04 behavior tests and the TP06 API tests."""
 
+import hashlib
+import json
+
+from fastapi.testclient import TestClient
+import joblib
 import pandas as pd
 import pytest
 from sklearn.linear_model import LogisticRegression
 
-from telco_churn.scripts.train_pipeline import build_pipeline, parse_features
+from telco_churn.api import MODEL_INFO_FILE, SERVING_DIR_ENV, app
+from telco_churn.scripts.train_pipeline import FEATURES, build_pipeline, parse_features
 
 
 @pytest.fixture
@@ -119,3 +125,29 @@ def fitted_pipeline(sample_features, sample_target):
     pipeline = build_pipeline(LogisticRegression(max_iter=1000, random_state=42))
     pipeline.fit(parse_features(sample_features), sample_target)
     return pipeline
+
+
+@pytest.fixture
+def serving_dir(tmp_path, fitted_pipeline):
+    """Write a bundle shaped like the TP06 export: a Pipeline plus its manifest."""
+    artifact = tmp_path / "pipeline.joblib"
+    joblib.dump(fitted_pipeline, artifact)
+    info = {
+        "registered_model_name": "telco-churn",
+        "registered_model_version": "test",
+        "artifact": artifact.name,
+        "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        "input_columns": FEATURES,
+        "classes": [0, 1],
+        "positive_class_index": 1,
+    }
+    (tmp_path / MODEL_INFO_FILE).write_text(json.dumps(info), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.fixture
+def client(serving_dir, monkeypatch):
+    """Start the app, running its lifespan, against the temporary bundle."""
+    monkeypatch.setenv(SERVING_DIR_ENV, str(serving_dir))
+    with TestClient(app) as test_client:
+        yield test_client
